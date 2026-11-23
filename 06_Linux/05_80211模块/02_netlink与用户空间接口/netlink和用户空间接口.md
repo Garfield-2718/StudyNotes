@@ -215,7 +215,7 @@ genl_rcv
     		// 解析协议中的nlattr字段
     		->genl_family_rcv_msg_attrs_parse
     		// 执行真正的注册doit接口
-    		->ops->pre_doit(ops, skb, &info);
+    	->ops->pre_doit(ops, skb, &info);
 ```
 
 ### nl80211注册接口
