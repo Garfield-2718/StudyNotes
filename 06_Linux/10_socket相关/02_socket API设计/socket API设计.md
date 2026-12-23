@@ -2,226 +2,149 @@
 
 [TOC]
 
-## 关键接口
+## socket API历史
 
-`socket`使用时有几个常用的接口
+在`1980`年代初，`TCP/IP`协议移植`BSD Uinx`的过程中，出现原有的用户态接口不能满足这套协议栈的要求，于是伯克利大学设计了最早的`socket API`，并和`TCP/IP`协议栈随着`BSD 4.2`版本一同发布 
 
-### socket函数
+### 提出与发明
 
-`socket()`函数的原型如下，这个函数建立一个协议族为`domain`、协议类型为`type`、协议编号为`protocol`的套接字文件描述符。如果函数调用成功，会返回一个标识这个套接字的文件描述符，失败的时候返回`-1`
+- **背景**：`1980` 年代初 `DARPA` 决定用 `TCP/IP` 取代 `ARPANET` 旧 `NCP` 协议（`1983` 年 `1` 月 `1` 日全网切换），并出资将 `TCP/IP` 移植进 `BSD Unix`
+- **最早的实现**：`BBN` 公司的 `Rob Gurwitz` 为 `4.1aBSD` 编写了第一份 `TCP/IP` 协议栈，网络通过 `/dev/tcp` 式设备文件访问——打开路径即建连接，没有独立的网络 `API`，寻址与连接语义只能塞进 `open`/`ioctl`
+- **socket 方案**：`UC Berkeley` 的 `CSRG`（以 `Bill Joy` 为核心）设计了 `socket` 接口作为替代：保留"网络端点是文件描述符，可复用 `read`/`write`/`close`"的契约，另为文件所没有的寻址、监听、连接语义新增 `socket`/`bind`/`listen`/`accept`/`connect` 等专用调用
+- **问世**：`4.2BSD`（`1983` 年 `8` 月）随完整 `TCP/IP` 栈发布 `socket API`，`BBN` 的协议栈也被改写为使用 `socket` 接口
+- **竞争路线**：同期 `Dennis Ritchie` 提出 `STREAMS`（`Research Unix` 第 `8` 版，`1985` 年），走可堆叠流模块路线；最终 `BSD socket` 随 `4.2BSD` 的广泛传播胜出，成为事实标准
 
-**函数原型**
+### 标准化时间线
 
-```c
-int socket(int domain, int type, int protocol);
-```
+- **1983 年**：`4.2BSD` 首次引入 `socket API`，确立"网络通信句柄就是文件描述符"的契约，随 `BSD` 传播成为事实标准
+- **1990 年代**：`POSIX` 起草 `POSIX.1g`（协议无关网络接口），未单独发布为正式标准，其内容并入后续修订
+- **2001 年**：`IEEE 1003.1-2001`（`Single UNIX Specification Issue 6`）将 `socket` 接口正式收编为 `POSIX` 基础标准
+- **此后各版**：现行 `IEEE 1003.1-2024` 持续收录，接口形态基本稳定
 
-**domain参数**
-函数`socket()`的参数`domain`用于设置网络通信的域，函数`socket()`根据这个参数选择通信协议的族。通信协议族在文件`sys/socket.h`中定义
+## POSIX标准的socket接口
 
-**type参数**
-函数`socket()`的参数`type`用于设置套接字通信的类型，主要有`SOCKET_STREAM`（流式套接字）、`SOCK——DGRAM`（数据包套接字）等
+`POSIX` 规定的 `socket` 接口集中在 `<sys/socket.h>`（名字解析在 `<netdb.h>`），可分为四组：**建立与连接**、**数据收发**、**控制与查询**、**名字解析**。此外 `POSIX` 还规定通用 `I/O` 接口对 `socket` 描述符同样有效，即 `read`/`write`/`close`/`select`/`poll`/`fcntl` 可直接操作 `socket`
 
-并不是所有的协议族都实现了这些协议类型，例如，`AF_INET`协议族就没有实现`SOCK_SEQPACKET`协议类型
+### 建立与连接
 
-**`protocol`参数**
-函数`socket()`的第3个参数`protocol`用于制定某个协议的特定类型，即`type`类型中的某个类型。通常某协议中只有一种特定类型，这样`protocol`参数仅能设置为`0`；但是有些协议有多种特定的类型，就需要设置这个参数来选择特定的类型
+| 接口原型                                                     | 主要功能                             |
+| :----------------------------------------------------------- | :----------------------------------- |
+| `int socket(int domain, int type, int protocol)`             | 创建套接字，返回描述符               |
+| `int socketpair(int domain, int type, int protocol, int sv[2])` | 创建一对已互连的套接字（本机通信）   |
+| `int bind(int sockfd, const struct sockaddr *addr, socklen_t addrlen)` | 绑定本地地址                         |
+| `int listen(int sockfd, int backlog)`                        | 转为被动监听，设置待接入队列长度     |
+| `int accept(int sockfd, struct sockaddr *addr, socklen_t *addrlen)` | 取出一个已完成连接，返回新描述符     |
+| `int connect(int sockfd, const struct sockaddr *addr, socklen_t addrlen)` | 主动发起连接（或为数据报指定默认对端） |
 
-**示例**
+### 数据收发
 
-建立一个流式套接字：
+| 接口原型                                                     | 主要功能                                   |
+| :----------------------------------------------------------- | :----------------------------------------- |
+| `ssize_t send(int sockfd, const void *buf, size_t len, int flags)` | 向已连接对端发送数据                       |
+| `ssize_t recv(int sockfd, void *buf, size_t len, int flags)` | 从已连接对端接收数据                       |
+| `ssize_t sendto(int sockfd, const void *buf, size_t len, int flags, const struct sockaddr *dest_addr, socklen_t addrlen)` | 发送数据并指定目的地址（无连接场景）       |
+| `ssize_t recvfrom(int sockfd, void *buf, size_t len, int flags, struct sockaddr *src_addr, socklen_t *addrlen)` | 接收数据并取回源地址                       |
+| `ssize_t sendmsg(int sockfd, const struct msghdr *msg, int flags)` | 以消息结构发送：散列缓冲、控制信息、目的地址 |
+| `ssize_t recvmsg(int sockfd, struct msghdr *msg, int flags)` | 以消息结构接收：散列缓冲、控制信息、源地址 |
 
-```perl
-int sock = socket(AF_INET, SOCK_STREAM, 0);
-```
+### 控制与查询
 
-### bind函数
+| 接口原型                                                     | 主要功能                             |
+| :----------------------------------------------------------- | :----------------------------------- |
+| `int shutdown(int sockfd, int how)`                          | 关闭连接的读方向、写方向或双向       |
+| `int setsockopt(int sockfd, int level, int optname, const void *optval, socklen_t optlen)` | 设置套接字选项                       |
+| `int getsockopt(int sockfd, int level, int optname, void *optval, socklen_t *optlen)` | 读取套接字选项                       |
+| `int getsockname(int sockfd, struct sockaddr *addr, socklen_t *addrlen)` | 查询本地绑定地址                     |
+| `int getpeername(int sockfd, struct sockaddr *addr, socklen_t *addrlen)` | 查询对端地址                         |
 
-`bind`函数的作用是通过绑定一个其他`func`函数生成一个依赖于`func`的新的函数对象，复用`func`函数的实现，但是可以改变这个`func`的参数数量和顺序，可以绑定普通函数、全局函数，静态函数，成员函数，而且其参数可以支持占位符（std::placeholders::_1，std::placeholders::_2）来改变参数的顺序，并且可以设置`func`中默认的几个参数来减少输入参数的数量
+### 名字解析
 
-**函数原型**
+| 接口原型                                                     | 主要功能                                   |
+| :----------------------------------------------------------- | :----------------------------------------- |
+| `int getaddrinfo(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **res)` | 主机名/服务名解析为地址列表，协议无关       |
+| `void freeaddrinfo(struct addrinfo *res)`                    | 释放 `getaddrinfo` 返回的地址链表           |
+| `int getnameinfo(const struct sockaddr *addr, socklen_t addrlen, char *host, socklen_t hostlen, char *serv, socklen_t servlen, int flags)` | 地址反向解析为主机名与服务名               |
 
-```c
-int bind(int sockfd, const struct sockaddr *addr,socklen_t addrlen);
-```
+## socket兼容层的设计
 
-* `sockfd`：套接字描述符，是通过 `socket()` 创建的套接字。这个套接字将被绑定到服务端的地址和端口
-    - 这里的 `addr` 是本地地址（本地IP和端口），将 `socket` 绑定到本地的某个 `IP` 地址和端口号
-    - **用于服务器端，指定本地监听的地址和端口**
-* `addr`：指向一个 `struct sockaddr` 结构体的指针，包含了套接字要绑定到的地址信息。对于 `IPv4`，通常是一个 `struct sockaddr_in` 结构体
-* `addrlen`：地址结构的大小，通常使用 `sizeof(struct sockaddr_in)` 来表示
+`Unix`的“一切皆文件”设计哲学下，文件被抽象成了句柄，也有一套对应的`IO`接口`open/close/read/write`,这套`IO`接口在处理网络协议栈时并不能提供很好的抽象，于是需要`socket API`提供一套全新的`IO`+通信端点接口控制接口。同时符合`Uinx`的一切皆文件的设计哲学，可以完美的利用已有的机制，虽然在发展历史的章节中提到了`socket API`最早是和`TCP/IP`协议族一起发布的，但`socket`并不绑定`TCP/IP`协议，而是可以根据`domain`的值支持不同的协议族
 
-**返回值**
+**socket的良好的兼容层设计来自这几点**
 
-- **成功**：返回 `0`，表示绑定成功
-- **失败**：返回 `-1`，并设置 `errno` 来指示错误原因
+| 设计决策     | 机制                                                         | 扩展时的效果                                                 |
+| ------------ | ------------------------------------------------------------ | ------------------------------------------------------------ |
+| 抽象取最小集 | 只约定"通信端点：能收发字节"，不约定 `TCP/IP` 细节           | 蓝牙、`CAN`、`netlink` 都能自称端点                          |
+| 向量表分发   | `proto_ops` 一族一张；内核侧 `sock_register`开放注册         | 新族填自己的表即可，通用层一行不改                           |
+| 地址不透明   | `sockaddr` 只是信封，格式各族私有，通用层只传指针+长度       | 地址从 `IP+`端口换成路径名、`ifindex`、算法名，接口签名不变  |
+| 语义正交拆分 | `type`（流/数据报）与 `domain` 独立；数据面复用 `fd` 生态    | 新族免费获得 `poll/select/epoll/close` 全套                  |
+| 抽象层够薄   | 只锁函数签名，不锁每个调用的具体语义；`bind/connect` 等允许各族重新解释（`AF_ALG` 的 `bind=`选算法，`AF_XDP` 的 `sendmsg` 闲置） | 不天然贴合的族也能"硬塞"进来，族数扩到 `46`；代价是同一调用跨族语义模糊，`POSIX` 只标准化 `AF_INET/AF_UNIX` 子集 |
 
-### listen函数
+**关于数据传输**
 
-`listen`函数的作用是将一个套接字标记为监听状态，准备接受客户端的连接请求。它通常在创建并绑定一个服务器端套接字后使用，表示服务器愿意接受来自客户端的连接
+**所有 domain 的 sendmsg/recvmsg 都以 struct msghdr 为统一参数（接口契约无例外）；msghdr 承载的是数据描述而非数据本体；绝大多数族经它收发数据，但 AF_XDP 只把它当门铃，数据面走 mmap 环**
 
-**函数原型**
-
-```c
-int listen(int sockfd, int backlog);
-```
-
-* `sockfd`：这是一个套接字描述符，通常是通过 `socket()` 函数创建的
-
-* `backlog`：这是一个整数，指定连接请求队列的最大长度。即，当客户端连接请求到来时，系统会将这些连接排队，直到 `accept()` 函数接受连接。如果队列已满，新的连接可能会被拒绝
-
-**返回值**
-
-- **成功**：返回 `0` 表示
-- **失败**：返回 `-1` 表示出错，并且设置了 `errno` 以指示错误原因
-
-### accept函数
-
-`accept`函数是用于在套接字上接受传入连接的函数。它通常用于服务器端，以处理客户端的连接请求
-
-**函数原型**
-
-```c
-#include <sys/types.h>          /* See NOTES */
-#include <sys/socket.h>
-int accept(int sockfd, struct sockaddr *addr, socklen_t *addrlen);
-```
-
-- `sockfd`：服务器端的套接字描述符，通常是通过 `socket()` 函数创建并且通过 `bind()` 绑定后，再通过 `listen()` 设置为监听状态的套接字
-- `addr`：指向一个 `struct sockaddr` 结构体的指针，用来存储客户端的地址信息（例如，IP 地址和端口号）。可以设置为 `NULL`，如果不关心客户端地址信息
-- `addrlen`：指向一个变量，表示 `addr` 缓存区的长度，`accept()` 调用后，这个变量会被更新为客户端地址的实际长度
-
-**返回值**
-
-- **成功**：`accept()` 返回一个新的套接字描述符，表示与客户端的连接
-- **失败**：返回 `-1`，并设置 `errno` 来指示错误原因
-
-### connect函数
-
-`connect`函数的功能可以用一句话来概括，就是完成面向连接的协议的连接过程，它是主要连接的。面向连接的协议，在建立连接的时候总会有一方先发送数据，那么谁调用了`connect`谁就是先发送数据的一方
-
-**函数原型**
+`msghdr` 是个定长小结构（几十字节），不管你发 `1` 字节还是 `1MB`，它都一样大。真正的数据字段是 `msg_iter`（`iov_iter`），`struct iov_iter` 是内核的"统一内存流读取器"——把各种形态的内存抽象成一条带游标的字节流
 
 ```c
-#include <sys/types.h>          /* See NOTES */
-#include <sys/socket.h>
-int connect(int sockfd, const struct sockaddr *addr, socklen_t addrlen);
+//linux-7.3\include\linux\socket.h
+struct msghdr {
+	//...
+	struct iov_iter	msg_iter;	/* data */
+	//...
+};
+
+//linux-7.3\include\linux\uio.h
+struct iov_iter {
+	//...
+	union {
+		struct iovec __ubuf_iovec;
+		struct {
+			union {
+                const struct iovec *__iov;      // 用户散列缓冲（sendmsg 走这个）
+                const struct kvec *kvec;        // 内核缓冲
+                const struct bio_vec *bvec;     // 块层页
+                const struct folio_queue *folioq; // pipe（splice）
+                struct xarray *xarray;
+                void __user *ubuf;              // 单段用户缓冲
+            };
+		};
+	};
+	//...
+};
 ```
 
-* `sockfd`：客户端的套接字描述符，通常是通过 `socket()` 函数创建的
-    - 这里的 `addr` 是远程地址（目标服务器的`IP`和端口），将 `socket` 连接到远程主机的指定地址和端口
-    - **用于客户端，指定要连接的服务器地址和端口**
-* `addr`：指向 `struct sockaddr` 结构体的指针，包含了目标服务器的地址信息（`IP` 地址和端口）
-* `addrlen`：地址结构的大小，通常可以使用 `sizeof(struct sockaddr_in)`
+注意连 `iovec` 数组本身都是内核拷进来的一份小副本（`import_iovec` 干的），但 `iov_base` **仍指向用户态内存**。
 
-**返回值**
+## Linux socket套接字类型
 
-- **成功**：返回 `0` 表示连接成功
-- **失败**：返回 `-1`，并设置 `errno` 以指示错误原因
+### type
 
-### send函数
+`type` 的低 `4` 位是套接字类型，由 `SOCK_TYPE_MASK`（`0xf`）取出：
 
-`send`函数通常用于 客户端 或 服务器 向对方发送消息或数据
+| 值   | 宏               | 含义                                      |
+| :--- | :--------------- | :---------------------------------------- |
+| `1`  | `SOCK_STREAM`    | 面向连接的字节流，如 `TCP`                |
+| `2`  | `SOCK_DGRAM`     | 无连接数据报，如 `UDP`                    |
+| `3`  | `SOCK_RAW`       | 原始报文，由调用者处理协议头              |
+| `4`  | `SOCK_RDM`       | 可靠消息投递                              |
+| `5`  | `SOCK_SEQPACKET` | 面向连接、保留消息边界                    |
+| `6`  | `SOCK_DCCP`      | `Datagram Congestion Control Protocol`    |
+| `10` | `SOCK_PACKET`    | 旧的设备层收包接口，已被 `AF_PACKET` 取代 |
 
-**函数原型**
+低 `4` 位以外是创建标志，可与类型按位或：
 
-```c
-ssize_t send(int sockfd, const void *buf, size_t len, int flags);
-```
+| 宏              | 含义                                            |
+| :-------------- | :---------------------------------------------- |
+| `SOCK_CLOEXEC`  | 创建出的 `fd` 带 `O_CLOEXEC`，`exec` 时自动关闭 |
+| `SOCK_NONBLOCK` | 创建出的 `fd` 为非阻塞，等同 `O_NONBLOCK`       |
 
-* `sockfd`：套接字描述符，是已建立连接的套接字（例如，通过 `socket()` 创建并通过 `connect()` 或 `accept()` 连接后的套接字）。它指定了要发送数据的目标套接字。
-* `buf`：指向要发送的数据的缓冲区（内存地址）。这是一个指向 `char` 类型数据的指针，存储了需要发送的消息或数据
-* `len`：要发送的数据的字节数，通常是缓冲区中数据的长度
-* `flags`：设置发送行为的标志位。常用的标志包括：
-    * `0`：表示正常发送
-    * `MSG_CONFIRM`：请求确认消息发送
-    * `MSG_DONTROUTE`：不使用路由表直接发送数据（绕过路由器）
-    * `MSG_NOSIGNAL`：防止发送 `SIGPIPE` 信号
+例如 `SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK`
 
-**返回值**
+## Linux socket协议族
 
-- **成功**：返回发送的字节数（即成功发送的数据量）。这个值可能小于 `len`，因为数据可能未完全发送，这时候需要再次调用 `send()` 继续发送剩余的数据
-- **失败**：返回 `-1`，并设置 `errno` 来指示错误原因
+### domain
 
-### recv函数
-
-`recv()` 函数用于从已经建立连接的套接字接收数据。它是 接收数据 的核心函数，通常在服务器端用于接收客户端发送的数据，或者在客户端接收从服务器传来的响应数据
-
-**函数原型**
-
-```c
-ssize_t recv(int sockfd, void *buf, size_t len, int flags);
-```
-
-* `sockfd`：已连接的套接字描述符。这个套接字是通过 `socket()` 创建并通过 `connect()`（客户端）或 `accept()`（服务器端）建立连接的套接字。
-* `buf`：指向接收数据缓冲区的指针，用于存储接收到的数据
-* `len`：要接收的最大字节数。`recv()` 函数会将最多 `len` 字节的数据存入 `buf` 中
-* `flags`：指定接收操作的行为标志。常用的标志有：
-    * `0`：默认行为，正常接收
-    * `MSG_PEEK`：查看缓冲区的数据而不将其从缓冲区中移除
-    * `MSG_WAITALL`：要求 `recv()` 等到 `len` 字节的数据都被接收到（对于流套接字，可能需要多次调用才能完全接收 `len` 字节）
-
-**返回值**
-
-- **成功**：返回实际接收的字节数（可以小于请求的 `len`，特别是在流套接字（如 `TCP`）中）。如果返回 `0`，表示连接已关闭
-- **失败**：返回 `-1`，并设置 `errno` 来指示错误原因
-
-### close函数 & shutdown函数
-
-#### close函数
-
-`close` 一个套接字的默认行为是把套接字标记为已关闭，然后立即返回到调用进程
-
-**函数原型**
-
-```c
-int close(int sockfd);     //返回成功为0，出错为-1.
-```
-
-#### shutdown函数
-
-**函数原型**
-
-```c
-int shutdown(int sockfd,int howto);  //返回成功为0，出错为-1
-```
-
-该函数的行为依赖于`howto`的值
-
-* `SHUT_RD`：值为`0`，关闭连接的读这一半
-
-* `SHUT_WR`：值为`1`，关闭连接的写这一半
-
-* `SHUT_RDWR`：值为`2`，连接的读和写都关闭
-
-**两函数的区别**
-
-1. `close`函数会关闭套接字`ID`，如果有其他的进程共享着这个套接字，那么它仍然是打开的，这个连接仍然可以用来读和写，并且有时候这是非常重要的 ，特别是对于多进程并发服务器来说
-2. `shutdown`会切断进程共享的套接字的所有连接，不管这个套接字的引用计数是否为零，那些试图读得进程将会接收到`EOF`标识，那些试图写的进程将会检测到`SIGPIPE`信号，同时可利用`shutdown`的第二个参数选择断连的方式
-
-## socket()函数参数详解
-
-`socket()`函数的用户态`API`形态如下
-
-```c
-int socket(int family, int type, int protocol);
-```
-
-**参数含义**
-
-| 参数       | 含义                                                         |
-| :--------- | :----------------------------------------------------------- |
-| `family`   | 地址族，如 `AF_INET`、`AF_INET6`、`AF_UNIX`、`AF_NETLINK`    |
-| `type`     | 套接字类型，如 `SOCK_STREAM`、`SOCK_DGRAM`；可按位或 `SOCK_CLOEXEC` / `SOCK_NONBLOCK` |
-| `protocol` | 协议号，通常填 `0` 表示默认                                  |
-
-`family` 选地址族，`type` 选通信语义，`protocol` 在该地址族里再选具体协议。`protocol` 填 `0` 时，内核按 `family` + `type` 选默认协议
-
-定义分别在 `include/linux/socket.h`（`AF_*`）、`include/linux/net.h`（`SOCK_*`）、`include/uapi/linux/in.h`（`IPPROTO_*`）。`PF_*` 与 `AF_*` 数值相同，是同一组常量的别名
-
-### family
-
-`family` 是地址族（`address family`），决定地址格式和协议栈。当前 `AF_MAX` 为 `46`，取值如下
+`domain` 是地址族（`address domain`），决定地址格式和协议栈。当前 `AF_MAX` 为 `46`，取值如下
 
 | 值   | 宏                        | 含义                                                   |
 | :--- | :------------------------ | :----------------------------------------------------- |
@@ -274,32 +197,11 @@ int socket(int family, int type, int protocol);
 
 日常最常用的是 `AF_INET`、`AF_INET6`、`AF_UNIX`、`AF_NETLINK`、`AF_PACKET`。某个值能否用，还取决于内核是否编译了对应协议模块；未注册时 `socket()` 返回 `-EAFNOSUPPORT`
 
-### type
-
-`type` 的低 `4` 位是套接字类型，由 `SOCK_TYPE_MASK`（`0xf`）取出：
-
-| 值   | 宏               | 含义                                      |
-| :--- | :--------------- | :---------------------------------------- |
-| `1`  | `SOCK_STREAM`    | 面向连接的字节流，如 `TCP`                |
-| `2`  | `SOCK_DGRAM`     | 无连接数据报，如 `UDP`                    |
-| `3`  | `SOCK_RAW`       | 原始报文，由调用者处理协议头              |
-| `4`  | `SOCK_RDM`       | 可靠消息投递                              |
-| `5`  | `SOCK_SEQPACKET` | 面向连接、保留消息边界                    |
-| `6`  | `SOCK_DCCP`      | `Datagram Congestion Control Protocol`    |
-| `10` | `SOCK_PACKET`    | 旧的设备层收包接口，已被 `AF_PACKET` 取代 |
-
-低 `4` 位以外是创建标志，可与类型按位或：
-
-| 宏              | 含义                                            |
-| :-------------- | :---------------------------------------------- |
-| `SOCK_CLOEXEC`  | 创建出的 `fd` 带 `O_CLOEXEC`，`exec` 时自动关闭 |
-| `SOCK_NONBLOCK` | 创建出的 `fd` 为非阻塞，等同 `O_NONBLOCK`       |
-
-例如 `SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK`
+## Linux socket协议族子协议
 
 ### protocol
 
-`protocol` 的取值由 `family` 决定，没有一份全局枚举。`0` 表示该 `type` 的默认协议
+`protocol` 的取值由 `domain` 决定，没有一份全局枚举。`0` 表示该 `type` 的默认协议
 
 `AF_INET` / `AF_INET6` 使用 `include/uapi/linux/in.h` 里的 `IP` 协议号：
 
